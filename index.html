@@ -42,6 +42,9 @@ input,select,textarea{font:inherit;color:var(--ink);background:var(--bg);border:
 .m.u{align-self:flex-end;background:var(--acc);color:#fff}.m.a{align-self:flex-start;background:var(--card);border:1px solid var(--line)}
 .ask{display:flex;gap:8px}.ask textarea{flex:1;resize:none;height:44px}
 </style>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 </head>
 <body>
 <h1>🏋️ Gym Log</h1>
@@ -60,14 +63,36 @@ const EM={Petto:'🫀',Schiena:'🦴',Gambe:'🦵',Glutei:'🍑',Spalle:'🏋️
 const ic=p=>(EM[p]||'🏋️')+' ';
 const KEY='gymlog-v1';
 let S={parts:[],work:[],hist:[],custom:[]},tab='pick',flt='all',arm=null;
-try{const x=localStorage.getItem(KEY);if(x)Object.assign(S,JSON.parse(x))}catch(e){}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+/* ===== CONFIGURAZIONE FIREBASE ===== */
+const firebaseConfig={apiKey:"AIzaSyCei4GMHnNa6FiT7yc9jHep9DMr3Cf5HVI",authDomain:"gym-app-e1cb8.firebaseapp.com",projectId:"gym-app-e1cb8",storageBucket:"gym-app-e1cb8.firebasestorage.app",messagingSenderId:"679531889402",appId:"1:679531889402:web:8f4a5dca3509b70b9bff43"};
+/* ============================================================ */
+const configured=!String(firebaseConfig.apiKey).startsWith('INCOLLA');
+let db,auth,user=null,ready=false,loadErr='',tm=null,msg='';
+function save(){if(!user||!ready)return;clearTimeout(tm);tm=setTimeout(()=>{db.collection('users').doc(user.uid).set(S).catch(()=>{})},500)}
+function emptyS(){return{parts:[],work:[],hist:[],custom:[]}}
+function boot(){
+if(!configured){render();return}
+firebase.initializeApp(firebaseConfig);auth=firebase.auth();db=firebase.firestore();
+auth.onAuthStateChanged(async u=>{user=u;ready=false;loadErr='';S=emptyS();tab='pick';flt='all';
+if(u){render();try{const d=await db.collection('users').doc(u.uid).get();if(d.exists)Object.assign(S,d.data());ready=true}catch(e){loadErr='Non riesco a caricare i tuoi dati. Ricarica la pagina.'}}
+render()})}
+const ERR={'auth/invalid-credential':'Email o password errate.','auth/wrong-password':'Email o password errate.','auth/user-not-found':'Email o password errate.','auth/email-already-in-use':'Esiste già un account con questa email.','auth/weak-password':'La password deve avere almeno 6 caratteri.','auth/invalid-email':'Email non valida.','auth/too-many-requests':'Troppi tentativi, riprova tra poco.'};
+function vLogin(app){
+const em=el('input',{type:'email',placeholder:'Email',autocomplete:'email',style:'width:100%;margin-bottom:8px'}),pw=el('input',{type:'password',placeholder:'Password (min. 6 caratteri)',autocomplete:'current-password',style:'width:100%;margin-bottom:8px'});
+const go=async mode=>{msg='';const e=em.value.trim(),p=pw.value;if(!e||!p){msg='Inserisci email e password.';render();return}
+try{mode==='new'?await auth.createUserWithEmailAndPassword(e,p):await auth.signInWithEmailAndPassword(e,p)}catch(x){msg=ERR[x.code]||'Qualcosa è andato storto, riprova.';render()}};
+app.append(el('div',{class:'card'},el('b',null,'Accedi alla tua scheda'),el('div',{class:'tag',style:'margin:4px 0 10px'},'Ognuno vede solo i propri allenamenti.'),em,pw,msg?el('div',{style:'color:var(--acc);margin-bottom:8px'},msg):null,
+el('div',{class:'row'},el('button',{class:'btn pri sp',onclick:()=>go('in')},'Accedi'),el('button',{class:'btn sp',onclick:()=>go('new')},'Crea account'))))}
 function el(t,a,...c){const e=document.createElement(t);for(const k in a||{}){const v=a[k];if(k==='class')e.className=v;else if(k.startsWith('on'))e.addEventListener(k.slice(2),v);else if(k==='value')e.value=v;else e.setAttribute(k,v)}for(const x of c.flat())if(x!=null)e.append(x.nodeType?x:document.createTextNode(x));return e}
 const uid=()=>Math.random().toString(36).slice(2,9);
 const lib=()=>{const o={};PARTS.forEach(p=>o[p]=[...LIB[p]]);S.custom.forEach(c=>{(o[c.part]=o[c.part]||[]).push(c.name)});return o};
 function twoTap(key,label,fn,cls){return el('button',{class:'btn sm '+(cls||''),onclick:()=>{if(arm===key){arm=null;fn()}else{arm=key;render();setTimeout(()=>{if(arm===key){arm=null;render()}},3000)}}},arm===key?'Sicura? Tocca ancora':label)}
 function render(){
 const app=document.getElementById('app');app.replaceChildren();
+if(!configured){app.append(el('div',{class:'card'},'Manca la configurazione Firebase: incolla i tuoi dati in cima allo script di questo file.'));return}
+if(!user){vLogin(app);return}
+if(!ready){app.append(el('div',{class:'empty'},loadErr||'Caricamento…'));return}
+app.append(el('div',{class:'row',style:'margin-bottom:10px'},el('span',{class:'tag sp'},user.email),el('button',{class:'btn sm',onclick:()=>auth.signOut()},'Esci')));
 const tabs=[['pick','Scegli'],['today','Oggi'],['hist','Storico']];
 app.append(el('div',{class:'tabs'},tabs.map(([k,l])=>el('button',{class:tab===k?'on':'',onclick:()=>{tab=k;render()}},l+(k==='today'&&S.work.length?' ('+S.work.length+')':'')))));
 ({pick:vPick,today:vToday,hist:vHist})[tab](app)}
@@ -102,7 +127,7 @@ S.hist.forEach(h=>{const c=el('div',{class:'card'});
 c.append(el('div',{class:'row'},el('b',{class:'sp'},new Date(h.date).toLocaleDateString('it-IT',{weekday:'long',day:'numeric',month:'long'})),twoTap('del'+h.id,'Elimina',()=>{S.hist=S.hist.filter(x=>x!==h);save();render()})));
 h.items.forEach(i=>c.append(el('div',{style:'margin-top:8px'},el('div',null,ic(i.part)+i.name),el('div',{class:'tag'},i.sets.map(s=>s.r+'×'+s.k+' kg').join(' · ')))));
 app.append(c)})}
-render();
+boot();
 </script>
 </body>
 </html>
