@@ -135,8 +135,8 @@ if(!box.childNodes.length)box.append(el('div',{class:'empty'},'Nessun esercizio 
 const si=el('input',{type:'search',placeholder:'Cerca un esercizio…',value:sq,style:'width:100%;margin:14px 0 8px',oninput:e=>{sq=e.target.value;fill()}});
 app.append(si,el('div',{class:'chips'},[['all','Tutti'],['body','Corpo libero'],['bar','Bilanciere'],['db','Manubri'],['stack','Macchine e cavi']].map(([k,l])=>el('button',{class:'chip'+(eqf===k?' on':''),onclick:()=>{eqf=k;render()}},l))),box);
 fill();
-const nm=el('input',{placeholder:'Nuovo esercizio',class:'sp'}),sel=el('select',null,PARTS.map(p=>el('option',{value:p},ic(p)+p)));
-app.append(el('h2',null,'Aggiungi un tuo esercizio'),el('div',{class:'row'},nm,sel,el('button',{class:'btn pri',onclick:()=>{const v=nm.value.trim();if(!v)return;S.custom.push({name:v,part:sel.value});save();render()}},'Crea')))}
+const nm=el('input',{placeholder:'Nuovo esercizio',style:'width:100%'}),sel=el('select',{class:'sp'},PARTS.map(p=>el('option',{value:p},ic(p)+p)));
+app.append(el('h2',null,'Aggiungi un tuo esercizio'),el('div',{class:'card'},nm,el('div',{class:'row',style:'margin-top:8px'},sel,el('button',{class:'btn pri',onclick:()=>{const v=nm.value.trim();if(!v)return;S.custom.push({name:v,part:sel.value});save();render()}},'Crea'))))}
 function vToday(app){
 const n=S.work.length,d=S.work.filter(x=>x.done).length;
 if(!n){app.append(el('div',{class:'empty'},'Nessun esercizio in programma. Vai su “Scegli” e aggiungine qualcuno.'));return}
