@@ -9,7 +9,7 @@
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="manifest" href="manifest.json">
-<meta name="description" content="Tracker per gli allenamenti in palestra">
+<meta name="description" content="Tracker per gli allenamenti in palestra"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
 :root{--bg:#f4f4f2;--card:#fff;--ink:#1a1a1a;--mut:#707070;--line:#e0e0dc;--acc:#1c1c1e;--on:#fff;--ok:#2f9e6b;--ok2:#e3f4ec;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
@@ -41,6 +41,9 @@ input,select,textarea{font:inherit;color:var(--ink);background:var(--bg);border:
 .bar{height:6px;background:var(--line);border-radius:9px;overflow:hidden;margin:6px 0 12px}.bar i{display:block;height:100%;background:var(--ok)}
 .empty{color:var(--mut);text-align:center;padding:24px 8px}
 .vis svg{width:100%;max-width:280px;height:auto;display:block;margin:6px auto 0}
+.sync{font-size:11px;color:var(--mut);white-space:nowrap}.sync.ok{color:var(--ok)}.sync.err{color:#d64545}
+.auth-actions{display:flex;gap:8px;flex-wrap:wrap}.muted{color:var(--mut)}
+@media(max-width:390px){body{padding:8px}.panel{padding:15px 11px 24px}.set{gap:4px}.set input{width:56px;padding:7px 4px}}
 </style>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
@@ -59,6 +62,24 @@ Tricipiti:['Push-down ai cavi','French press','Dip su panca','Estensioni tricipi
 Addome:['Crunch','Crunch inverso','Bicycle crunch','Crunch ai cavi','Plank','Plank laterale','Sollevamento gambe','Russian twist','Mountain climber','Dead bug','Hollow hold','Ab wheel'],
 'Total body':['Burpee','Jumping jack','Corda','Kettlebell swing','Thruster']};
 const PARTS=Object.keys(LIB);
+const ALT={
+'Panca piana':['Chest press','Panca inclinata manubri','Push-up'],
+'Panca inclinata manubri':['Panca piana','Chest press','Croci ai cavi'],
+'Squat':['Leg press','Squat bulgaro','Squat (corpo libero)'],
+'Leg press':['Squat','Squat bulgaro','Step-up'],
+'Hip thrust':['Ponte glutei','Glute kickback','Abductor machine'],
+'Lat machine':['Trazioni assistite','Pulley basso','Pulldown braccia tese'],
+'Rematore manubrio':['Pulley basso','Rematore bilanciere','Trazioni'],
+'Rematore bilanciere':['Rematore manubrio','Pulley basso','Lat machine'],
+'Panca declinata':['Panca piana','Chest press','Dip alle parallele'],
+'Croci manubri':['Croci ai cavi','Pec deck','Push-up'],
+'Leg curl':['Stacco rumeno','Leg extension','Glute kickback'],
+'Leg extension':['Squat','Leg press','Step-up'],
+'Shoulder press':['Arnold press','Lento avanti con bilanciere','Alzate laterali'],
+'Curl manubri':['Curl bilanciere','Hammer curl','Curl ai cavi'],
+'Push-down ai cavi':['French press','Estensioni tricipiti manubrio','Push-up stretti']
+};
+function alternatives(w){const preferred=ALT[w.name]||[];const same=(LIB[w.part]||[]).filter(n=>n!==w.name);return [...new Set([...preferred,...same])].filter(n=>n!==w.name).slice(0,8)}
 const EM={Petto:'🫀',Schiena:'🦴',Gambe:'🦵',Glutei:'🍑',Spalle:'🏋️',Bicipiti:'💪',Tricipiti:'🦾',Addome:'🔥','Total body':'⚡'};
 const ic=p=>(EM[p]||'🏋️')+' ';
 function eq(n){n=n.toLowerCase();
@@ -90,14 +111,34 @@ let S={parts:[],work:[],hist:[],custom:[]},tab='pick',flt='all',arm=null;
 const firebaseConfig={apiKey:"AIzaSyCei4GMHnNa6FiT7yc9jHep9DMr3Cf5HVI",authDomain:"gym-app-e1cb8.firebaseapp.com",projectId:"gym-app-e1cb8",storageBucket:"gym-app-e1cb8.firebasestorage.app",messagingSenderId:"679531889402",appId:"1:679531889402:web:8f4a5dca3509b70b9bff43"};
 /* ============================================================ */
 const configured=!String(firebaseConfig.apiKey).startsWith('INCOLLA');
-let db,auth,user=null,ready=false,loadErr='',tm=null,msg='';
-function save(){if(!user||!ready)return;clearTimeout(tm);tm=setTimeout(()=>{db.collection('users').doc(user.uid).set(S).catch(()=>{})},500)}
+let db,auth,user=null,ready=false,loadErr='',tm=null,msg='',syncState='saved',saveQueue=Promise.resolve(),saveVersion=0;
 function emptyS(){return{parts:[],work:[],hist:[],custom:[]}}
+function normalizeState(raw){
+  const out=emptyS();
+  if(!raw||typeof raw!=='object')return out;
+  out.parts=Array.isArray(raw.parts)?raw.parts.filter(x=>typeof x==='string'&&PARTS.includes(x)):[];
+  out.custom=Array.isArray(raw.custom)?raw.custom.filter(x=>x&&typeof x.name==='string'&&typeof x.part==='string').map(x=>({name:x.name.slice(0,80),part:PARTS.includes(x.part)?x.part:'Total body'})):[];
+  out.work=Array.isArray(raw.work)?raw.work.filter(x=>x&&typeof x.name==='string').map(x=>({id:typeof x.id==='string'?x.id:uid(),name:x.name.slice(0,100),part:PARTS.includes(x.part)?x.part:'Total body',done:!!x.done,sets:Array.isArray(x.sets)?x.sets.filter(z=>z&&Number.isFinite(Number(z.r))&&Number.isFinite(Number(z.k))).map(z=>({r:Math.max(0,Math.min(100,Number(z.r))),k:Math.max(0,Math.min(2000,Number(z.k)))})).slice(0,30):[]})):[];
+  out.hist=Array.isArray(raw.hist)?raw.hist.filter(x=>x&&typeof x.date==='string'&&Array.isArray(x.items)).slice(0,500).map(x=>({id:typeof x.id==='string'?x.id:uid(),date:x.date,items:x.items.filter(i=>i&&typeof i.name==='string').map(i=>({name:i.name.slice(0,100),part:PARTS.includes(i.part)?i.part:'Total body',sets:Array.isArray(i.sets)?i.sets.filter(z=>z&&Number.isFinite(Number(z.r))&&Number.isFinite(Number(z.k))).map(z=>({r:Number(z.r),k:Number(z.k)})):[]}))})):[];
+  return out;
+}
+function setSync(state){syncState=state;const node=document.getElementById('sync-status');if(node){node.textContent=state==='saving'?'Salvataggio…':state==='error'?'Errore salvataggio':'Salvato';node.className='sync '+(state==='error'?'err':state==='saved'?'ok':'');}}
+function persistNow(){
+  if(!user||!ready||!db)return Promise.resolve();
+  clearTimeout(tm);setSync('saving');
+  const uidNow=user.uid, snapshot=JSON.parse(JSON.stringify(S)), version=++saveVersion;
+  saveQueue=saveQueue.catch(()=>{}).then(()=>db.collection('users').doc(uidNow).set(snapshot)).then(()=>{if(version===saveVersion&&user&&user.uid===uidNow)setSync('saved')}).catch(e=>{console.error('Gym Log: salvataggio non riuscito',e);if(version===saveVersion&&user&&user.uid===uidNow)setSync('error');throw e});
+  return saveQueue;
+}
+function save(){if(!user||!ready)return;clearTimeout(tm);setSync('saving');tm=setTimeout(()=>persistNow().catch(()=>{}),450)}
+function flushSave(){if(!user||!ready)return;return persistNow().catch(()=>{});}
+window.addEventListener('pagehide',flushSave);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flushSave()});
 function boot(){
 if(!configured){render();return}
 firebase.initializeApp(firebaseConfig);auth=firebase.auth();db=firebase.firestore();
 auth.onAuthStateChanged(async u=>{user=u;ready=false;loadErr='';S=emptyS();tab='pick';flt='all';
-if(u){render();try{const d=await db.collection('users').doc(u.uid).get();if(d.exists)Object.assign(S,d.data());ready=true}catch(e){loadErr='Non riesco a caricare i tuoi dati. Ricarica la pagina.'}}
+if(u){render();try{const d=await db.collection('users').doc(u.uid).get();if(d.exists)S=normalizeState(d.data());ready=true;setSync('saved')}catch(e){loadErr='Non riesco a caricare i tuoi dati. Controlla la connessione e ricarica.';setSync('error')}}
 render()})}
 const ERR={'auth/invalid-credential':'Email o password errate.','auth/wrong-password':'Email o password errate.','auth/user-not-found':'Email o password errate.','auth/email-already-in-use':'Esiste già un account con questa email.','auth/weak-password':'La password deve avere almeno 6 caratteri.','auth/invalid-email':'Email non valida.','auth/too-many-requests':'Troppi tentativi, riprova tra poco.'};
 function vLogin(app){
@@ -105,7 +146,7 @@ const em=el('input',{type:'email',placeholder:'Email',autocomplete:'email',style
 const go=async mode=>{msg='';const e=em.value.trim(),p=pw.value;if(!e||!p){msg='Inserisci email e password.';render();return}
 try{mode==='new'?await auth.createUserWithEmailAndPassword(e,p):await auth.signInWithEmailAndPassword(e,p)}catch(x){msg=ERR[x.code]||'Qualcosa è andato storto, riprova.';render()}};
 app.append(el('div',{class:'card'},el('b',null,'Accedi alla tua scheda'),el('div',{class:'tag',style:'margin:4px 0 10px'},'Ognuno vede solo i propri allenamenti.'),em,pw,msg?el('div',{style:'color:#d64545;margin-bottom:8px'},msg):null,
-el('div',{class:'row'},el('button',{class:'btn pri sp',onclick:()=>go('in')},'Accedi'),el('button',{class:'btn sp',onclick:()=>go('new')},'Crea account'))))}
+el('div',{class:'row'},el('button',{class:'btn pri sp',onclick:()=>go('in')},'Accedi'),el('button',{class:'btn sp',onclick:()=>go('new')},'Crea account')),el('button',{class:'btn sm',style:'margin-top:10px',onclick:async()=>{const e=em.value.trim();if(!e){msg='Inserisci prima la tua email.';render();return}try{await auth.sendPasswordResetEmail(e);msg='Email per reimpostare la password inviata.'}catch(x){msg=ERR[x.code]||'Non riesco a inviare l’email.'}render()}},'Password dimenticata?'),msg?el('div',{class:'tag',style:'margin-top:8px'},msg):null))}
 function el(t,a,...c){const e=document.createElement(t);for(const k in a||{}){const v=a[k];if(k==='class')e.className=v;else if(k.startsWith('on'))e.addEventListener(k.slice(2),v);else if(k==='value')e.value=v;else e.setAttribute(k,v)}for(const x of c.flat())if(x!=null)e.append(x.nodeType?x:document.createTextNode(x));return e}
 const uid=()=>Math.random().toString(36).slice(2,9);
 const lib=()=>{const o={};PARTS.forEach(p=>o[p]=[...LIB[p]]);S.custom.forEach(c=>{(o[c.part]=o[c.part]||[]).push(c.name)});return o};
@@ -115,7 +156,7 @@ const y=window.scrollY;const app=document.getElementById('app');app.replaceChild
 if(!configured){app.append(el('div',{class:'card'},'Manca la configurazione Firebase: incolla i tuoi dati in cima allo script di questo file.'));return}
 if(!user){vLogin(app);return}
 if(!ready){app.append(el('div',{class:'empty'},loadErr||'Caricamento…'));return}
-app.append(el('div',{class:'row',style:'margin-bottom:10px'},el('span',{class:'tag sp'},user.email),el('button',{class:'btn sm',onclick:()=>auth.signOut()},'Esci')));
+app.append(el('div',{class:'row',style:'margin-bottom:10px'},el('span',{class:'tag'},user.email),el('span',{id:'sync-status',class:'sync sp'},syncState==='error'?'Errore salvataggio':'Salvato'),el('button',{class:'btn sm',onclick:async()=>{await flushSave();await auth.signOut()}},'Esci')));
 const tabs=[['pick','Scegli'],['today','Oggi'],['hist','Storico']];
 app.append(el('div',{class:'tabs'},tabs.map(([k,l])=>el('button',{class:tab===k?'on':'',onclick:()=>{tab=k;render();window.scrollTo(0,0)}},l+(k==='today'&&S.work.length?' ('+S.work.length+')':'')))));
 ({pick:vPick,today:vToday,hist:vHist})[tab](app);window.scrollTo(0,y)}
@@ -148,13 +189,14 @@ c.append(el('div',{class:'row'},el('div',{class:'sp'},el('b',null,ic(w.part)+w.n
 el('button',{class:'btn sm '+(w.done?'ok':''),onclick:()=>{w.done=!w.done;save();render()}},w.done?'✓ Fatto':'Segna fatto'),
 el('button',{class:'btn sm',onclick:()=>{S.work=S.work.filter(x=>x!==w);save();render()}},'✕')));
 const vis=el('div',{class:'vis'});const upd=()=>{vis.innerHTML=gear(w)};upd();c.append(vis);
+const opts=alternatives(w);if(opts.length){const swap=el('select',{style:'width:100%;margin-top:8px',onchange:e=>{if(!e.target.value)return;w.name=e.target.value;save();render() }},el('option',{value:''},'Sostituisci esercizio…'),opts.map(n=>el('option',{value:n},n)));c.append(swap)}
 w.sets.forEach((s,i)=>c.append(el('div',{class:'set'},el('span',null,'Serie '+(i+1)),
-el('input',{type:'number',inputmode:'numeric',min:'0',value:s.r,oninput:e=>{s.r=+e.target.value;save()}}),el('span',null,'rip'),
-el('input',{type:'number',inputmode:'decimal',min:'0',step:'0.5',value:s.k,oninput:e=>{s.k=+e.target.value;save();upd()}}),el('span',null,'kg'),
+el('input',{type:'number',inputmode:'numeric',min:'0',value:s.r,oninput:e=>{s.r=Math.max(0,Math.min(100,Number(e.target.value)||0));save()}}),el('span',null,'rip'),
+el('input',{type:'number',inputmode:'decimal',min:'0',step:'0.5',value:s.k,oninput:e=>{s.k=Math.max(0,Math.min(2000,Number(e.target.value)||0));save();upd()}}),el('span',null,'kg'),
 el('button',{class:'btn sm',onclick:()=>{w.sets.splice(i,1);save();render()}},'−'))));
 c.append(el('button',{class:'btn sm',style:'margin-top:8px',onclick:()=>{const l=w.sets[w.sets.length-1]||{r:10,k:0};w.sets.push({r:l.r,k:l.k});save();render()}},'+ Serie'));
 app.append(c)});
-if(d)app.append(twoTap('end','Termina e salva allenamento',()=>{S.hist.unshift({id:uid(),date:new Date().toISOString(),items:S.work.filter(x=>x.done).map(x=>({name:x.name,part:x.part,sets:x.sets}))});S.work=[];save();tab='hist';render()},'ok big'))}
+if(d)app.append(twoTap('end','Termina e salva allenamento',async()=>{S.hist.unshift({id:uid(),date:new Date().toISOString(),items:S.work.filter(x=>x.done).map(x=>({name:x.name,part:x.part,sets:x.sets}))});S.work=[];try{await persistNow()}catch(e){msg='Allenamento salvato sul dispositivo solo dopo aver riprovato la sincronizzazione.'}tab='hist';render()},'ok big'))}
 function vHist(app){
 if(!S.hist.length){app.append(el('div',{class:'empty'},'Gli allenamenti terminati compariranno qui.'));return}
 S.hist.forEach(h=>{const c=el('div',{class:'card'});
