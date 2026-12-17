@@ -102,7 +102,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 window.addEventListener('pagehide',()=>{if(tm)flush()});
 window.addEventListener('online',()=>{if(sv==='offline')showSv('saving')});
 window.addEventListener('offline',()=>{if(sv==='saving')showSv('offline')});
-function emptyS(){return{parts:[],work:[],hist:[],custom:[],bw:[],rest:90,routines:[],week:{},workR:''}}
+function emptyS(){return{parts:[],work:[],hist:[],custom:[],bw:[],rest:90,routines:[],week:{},workR:'',workPh:''}}
 function boot(){
 if(!configured){render();return}
 firebase.initializeApp(firebaseConfig);auth=firebase.auth();db=firebase.firestore();
@@ -198,15 +198,51 @@ const TPL=[['Gambe e glutei',[['Squat','Gambe',4,10],['Hip thrust','Glutei',4,10
 ['Parte alta',[['Lat machine','Schiena',4,10],['Chest press','Petto',3,10],['Rematore manubrio','Schiena',3,10],['Shoulder press','Spalle',3,10],['Alzate laterali','Spalle',3,12],['Curl manubri','Bicipiti',3,12],['Push-down ai cavi','Tricipiti',3,12]]],
 ['Corpo libero',[['Squat (corpo libero)','Gambe',3,15],['Push-up','Petto',3,10],['Affondi (corpo libero)','Gambe',3,12],['Ponte glutei','Glutei',3,15],['Mountain climber','Addome',3,20],['Burpee','Total body',3,10],['Plank','Addome',3,30]]],
 ['Addome e core',[['Crunch','Addome',3,15],['Russian twist','Addome',3,20],['Dead bug','Addome',3,12],['Sollevamento gambe','Addome',3,12],['Plank laterale','Addome',3,30]]]];
+/*PROG*/
+const PH={vol:{n:'Accumulo volume',e:'📦',lo:8,hi:12,t:2},int:{n:'Intensità',e:'⚡',lo:4,hi:8,t:1},dl:{n:'Scarico',e:'🌿',lo:8,hi:12,t:4}};
+const fmtK=k=>String(Math.round(k*100)/100).replace('.',',');
+function incOf(n){const e=eq(n);return e==='db'?1:e==='bar'||e==='stack'?2.5:0}
+const e1=(k,r,x)=>k*(1+(r+x)/30);
+function prog(n,ph,tr,nSets){
+const L=last(n),P=PH[ph];if(!L||!P)return null;
+const t=tr!=null&&tr!==''?+tr:P.t,inc=incOf(n),rs=L.filter(x=>x.rir!=null&&x.rir!=='').map(x=>+x.rir),has=rs.length>0;
+const avg=has?rs.reduce((a,b)=>a+b,0)/rs.length:t,sur=avg-t;
+const top=L.reduce((a,x)=>(+x.k||0)>(+a.k||0)?x:a,L[0]),k0=+top.k||0,r0=+top.r||P.lo,ns=nSets||L.length;
+const fl=x=>inc?Math.floor(x/inc+1e-9)*inc:x;
+let k=k0,r=r0,sets=ns,why='',seq=[];
+if(ph==='dl'){sets=Math.max(1,Math.ceil(ns/2));k=inc&&k0?fl(k0*.9):k0;r=r0;why='Scarico: metà serie e peso più leggero per recuperare.';return{k,r,sets,t,why,seq,has}}
+if(!inc||!k0){ // corpo libero: si progredisce con le ripetizioni
+ r=Math.max(1,r0+(sur>=0?Math.max(1,Math.round(sur)):(sur<=-2?-1:0)));
+ why=sur>=0?'Ti restava margine: aumenta le ripetizioni.':'Eri più al limite del previsto: tieni le stesse ripetizioni.';
+ let rr=r;for(let i=0;i<3;i++){rr+=1;seq.push(rr+' rip')}return{k,r,sets,t,why,seq,has}}
+const est=has?Math.max(...L.filter(x=>+x.k>0).map(x=>e1(+x.k,+x.r,x.rir!=null&&x.rir!==''?+x.rir:t))):e1(k0,r0,t);
+if(ph==='vol'){
+ if(sur<=-1.5){r=r0;k=k0;why='L’ultima volta eri più al limite del RIR obiettivo: ripeti gli stessi valori.'}
+ else{const add=Math.max(1,Math.round(sur));r=r0+add;k=k0;
+  if(r>P.hi){r=P.lo;k=Math.max(k0+inc,fl(est/(1+(r+t)/30)));why='Hai raggiunto il massimo dell’intervallo: sale il peso e le ripetizioni ripartono da '+P.lo+'.'}
+  else why=has?(add>1?'Ti avanzavano parecchie ripetizioni: +'+add+' ripetizioni.':'Aggiungi una ripetizione, stesso peso.'):'Senza RIR segnato: +1 ripetizione, stesso peso.'}
+ let rr=r,kk=k;for(let i=0;i<3;i++){rr++;if(rr>P.hi){rr=P.lo;kk+=inc}seq.push(fmtK(kk)+'×'+rr)}}
+else{ // intensità
+ r=Math.min(P.hi,Math.max(P.lo,r0));const kf=fl(est/(1+(r+t)/30));
+ if(sur>=0){k=Math.max(kf,k0+inc);why=sur>=1?'Ti restava margine: sale il peso, '+r+' ripetizioni.':(has?'Hai centrato il RIR: piccolo aumento di peso.':'Senza RIR segnato: piccolo aumento di peso.')}
+ else if(sur>-1){k=k0;why='Eri un po’ più al limite del previsto: tieni lo stesso peso.'}
+ else{k=Math.min(k0,kf);why='Eri oltre il limite previsto: il peso scende un po’.'}
+ let kk=k;for(let i=0;i<3;i++){kk=fl(kk+Math.max(inc,kk*.025));seq.push(fmtK(kk)+'×'+r)}}
+return{k,r,sets,t,why,seq,has}}
+/*PROG-END*/
 function newR(name,items){const r={id:uid(),name,items};S.routines.push(r);return r}
-function loadR(r){S.work=r.items.map(it=>{const l=last(it.name);const sets=Array.from({length:Math.max(1,it.n||3)},(_,i)=>({r:it.r||10,k:l&&l[i]?l[i].k:(l?l[l.length-1].k:(it.k||0))}));const w={id:uid(),name:it.name,part:it.part,done:false,sets};if(it.rir!=null)w.tr=it.rir;return w});S.workR=r.name;flt='all';save();tab='today';render();window.scrollTo(0,0)}
+function loadR(r){S.work=r.items.map(it=>{const l=last(it.name);let sets=Array.from({length:Math.max(1,it.n||3)},(_,i)=>({r:it.r||10,k:l&&l[i]?l[i].k:(l?l[l.length-1].k:(it.k||0))}));
+const tr=it.rir!=null?it.rir:(r.ph&&PH[r.ph]?PH[r.ph].t:null);const pr=r.ph?prog(it.name,r.ph,tr,it.n):null;if(pr)sets=Array.from({length:pr.sets},()=>({r:pr.r,k:pr.k}));
+const w={id:uid(),name:it.name,part:it.part,done:false,sets};if(tr!=null)w.tr=tr;if(r.ph)w.ph=r.ph;return w});S.workR=r.name;S.workPh=r.ph||'';flt='all';save();tab='today';render();window.scrollTo(0,0)}
 function todayR(){const id=S.week&&S.week[new Date().getDay()];return id&&S.routines.find(r=>r.id===id)}
-function rSum(r){const ps=[...new Set(r.items.map(i=>i.part))];return r.items.length+' esercizi'+(ps.length?' · '+ps.map(p=>ic(p).trim()).join(' '):'')}
+function rSum(r){const ps=[...new Set(r.items.map(i=>i.part))];return (r.ph&&PH[r.ph]?PH[r.ph].e+' '+PH[r.ph].n+' · ':'')+r.items.length+' esercizi'+(ps.length?' · '+ps.map(p=>ic(p).trim()).join(' '):'')}
 function vPlan(app){
 const R=edR&&S.routines.find(r=>r.id===edR);
 if(R){
 const nm=el('input',{value:R.name,style:'width:100%;font-weight:600',oninput:e=>{R.name=e.target.value||'Scheda';save()}});
-app.append(el('div',{class:'row',style:'margin-bottom:8px'},el('h2',{class:'sp',style:'margin:0'},'Modifica scheda'),el('button',{class:'btn sm pri',onclick:()=>{edR=null;render();window.scrollTo(0,0)}},'Fine')),el('div',{class:'card'},nm));
+const phs=el('select',{style:'width:100%;margin-top:8px',onchange:e=>{if(e.target.value)R.ph=e.target.value;else delete R.ph;save();render()}},el('option',{value:''},'Obiettivo: generale (nessuna fase)'),Object.entries(PH).map(([k,v])=>el('option',{value:k},v.e+' Fase: '+v.n)));phs.value=R.ph||'';
+const PD={vol:'Ripetizioni 8–12, RIR 2–3. Crescono prima le ripetizioni, poi il peso.',int:'Ripetizioni 4–8, RIR 0–2. Cresce soprattutto il peso.',dl:'Settimana leggera: metà serie, circa 90% del peso, RIR 4.'};
+app.append(el('div',{class:'row',style:'margin-bottom:8px'},el('h2',{class:'sp',style:'margin:0'},'Modifica scheda'),el('button',{class:'btn sm pri',onclick:()=>{edR=null;render();window.scrollTo(0,0)}},'Fine')),el('div',{class:'card'},nm,phs,R.ph?el('div',{class:'tag',style:'margin-top:6px'},PD[R.ph]+' Il RIR obiettivo di ogni esercizio, se lo imposti, ha la precedenza.'):null));
 if(!R.items.length)app.append(el('div',{class:'empty'},'La scheda è vuota. Aggiungi gli esercizi qui sotto.'));
 R.items.forEach((it,i)=>{const num=(v,f,st)=>el('input',{type:'number',inputmode:st?'decimal':'numeric',min:'0',step:st||'1',value:v,style:'width:54px;text-align:center',oninput:e=>{it[f]=+e.target.value;save()}});
 app.append(el('div',{class:'card',style:'padding:10px 12px;margin-bottom:6px'},el('div',{class:'row'},el('b',{class:'sp'},ic(it.part)+it.name),
@@ -243,7 +279,7 @@ if(!n){const T=todayR(),gd=new Date().toLocaleDateString('it-IT',{weekday:'long'
 if(T)app.append(el('div',{class:'card'},el('div',{class:'tag'},'Oggi è '+gd+', tocca a'),el('div',{style:'font-size:20px;font-weight:700;margin:2px 0'},T.name),el('div',{class:'tag',style:'margin-bottom:10px'},T.items.map(i=>i.name).join(' · ')),el('button',{class:'btn pri big',onclick:()=>loadR(T)},'▶ Inizia allenamento')));
 else if(Object.keys(S.week||{}).length)app.append(el('div',{class:'card',style:'text-align:center'},el('div',{style:'font-size:28px'},'😴'),el('b',null,'Oggi è giorno di riposo'),el('div',{class:'tag'},'Se vuoi allenarti lo stesso, scegli una scheda o degli esercizi.')));
 app.append(el('div',{class:'empty'},'Nessun esercizio in programma. ',el('br'),el('button',{class:'btn sm',style:'margin-top:8px',onclick:()=>{tab='plan';render()}},'Vai alle schede'),' ',el('button',{class:'btn sm',style:'margin-top:8px',onclick:()=>{tab='pick';render()}},'Scegli esercizi')));return}
-if(S.workR)app.append(el('div',{class:'tag',style:'margin-bottom:4px'},'📋 Scheda: '+S.workR));
+if(S.workR)app.append(el('div',{class:'tag',style:'margin-bottom:4px'},'📋 Scheda: '+S.workR+(S.workPh&&PH[S.workPh]?' · '+PH[S.workPh].e+' fase '+PH[S.workPh].n.toLowerCase():'')));
 app.append(el('div',{class:'row'},el('b',{class:'sp'},d+' di '+n+' fatti'),el('span',{class:'tag'},'🔥 ≈ '+kt+' kcal'+((S.bw&&S.bw.length)?'':' (con 65 kg)'))),el('div',{class:'bar'},el('i',{style:'width:'+Math.round(d/n*100)+'%'})));
 const RS=[60,90,120,180],rt=v=>v<120?v+'s':v/60+' min';
 if(!S.hist.some(h=>h.items.some(i=>i.sets.some(x=>x.rir!=null)))&&!S.work.some(w=>w.sets.some(x=>x.rir!=null)))app.append(el('div',{class:'card tag',style:'padding:10px 12px'},'🆕 Per ogni serie puoi segnare il ',el('b',null,'RIR'),': quante ripetizioni avresti potuto fare ancora. 0 = eri al limite, 2 = ne avevi ancora 2. Ti aiuta a capire quando aumentare il peso.'));
@@ -253,8 +289,14 @@ S.work.filter(x=>flt==='all'||(flt==='done')===x.done).forEach(w=>{
 const c=el('div',{class:'card'+(w.done?' done':'')});
 c.append(el('div',{class:'row'},el('div',{class:'sp'},el('b',null,ic(w.part)+w.name),el('div',{class:'tag'},w.part+(w.tr!=null&&w.tr!==''?' · obiettivo RIR '+(w.tr>=4?'4+':w.tr):''))),
 el('button',{class:'btn sm '+(w.done?'ok':''),onclick:()=>{w.done=!w.done;save();render()}},w.done?'✓ Fatto':'Segna fatto'),
-el('button',{class:'btn sm',onclick:()=>{S.work=S.work.filter(x=>x!==w);if(!S.work.length)S.workR='';save();render()}},'✕')));
-{const lt=lastTxt(w.name),h=rirHint(w.name,w.tr);if(lt)c.append(el('div',{class:'tag',style:'margin-top:6px'},lt));if(h)c.append(el('div',{class:'tag',style:'color:var(--ink);margin-top:4px'},h))}
+el('button',{class:'btn sm',onclick:()=>{S.work=S.work.filter(x=>x!==w);if(!S.work.length){S.workR='';S.workPh=''}save();render()}},'✕')));
+{const lt=lastTxt(w.name),pr=w.ph?prog(w.name,w.ph,w.tr,w.sets.length):null,h=pr?'':rirHint(w.name,w.tr);if(lt)c.append(el('div',{class:'tag',style:'margin-top:6px'},lt));if(h)c.append(el('div',{class:'tag',style:'color:var(--ink);margin-top:4px'},h));
+if(pr){const P=PH[w.ph],box=el('div',{style:'margin-top:8px;padding:8px 10px;border-radius:10px;background:var(--bg);border:1px solid var(--line)'});
+box.append(el('div',{style:'font-size:14px'},'📈 ',el('b',null,'Consigliato oggi: '+pr.sets+'×'+pr.r+(pr.k?' a '+fmtK(pr.k)+' kg':'')+' · RIR '+(pr.t>=4?'4+':pr.t))),el('div',{class:'tag'},pr.why+(pr.has?'':' Segna il RIR per stime più precise.')));
+if(pr.seq.length)box.append(el('div',{class:'tag',style:'margin-top:4px'},'Prossime sessioni, se rispetti il RIR: '+pr.seq.join(' → ')+(pr.k?' kg':'')));
+const same=w.sets.length===pr.sets&&w.sets.every(x=>+x.r===pr.r&&+x.k===pr.k);
+if(!same&&!w.sets.some(x=>x.d))box.append(el('button',{class:'btn sm',style:'margin-top:6px',onclick:()=>{w.sets=Array.from({length:pr.sets},()=>({r:pr.r,k:pr.k}));save();render()}},'Applica il consiglio'));
+c.append(box)}}
 const vis=el('div',{class:'vis'});const upd=()=>{vis.innerHTML=gear(w)};upd();c.append(vis);
 w.sets.forEach((s,i)=>c.append(el('div',{class:'set'},el('span',null,(i+1)+'.'),
 el('input',{type:'number',inputmode:'numeric',min:'0',value:s.r,oninput:e=>{s.r=+e.target.value;save()}}),el('span',null,'rip'),
@@ -262,11 +304,11 @@ el('input',{type:'number',inputmode:'decimal',min:'0',step:'0.5',value:s.k,oninp
 el('span',{class:'sp'}),rirSel(s.rir,v=>{if(v==null)delete s.rir;else s.rir=v;save()}),el('button',{class:'btn sm'+(s.d?' ok':''),style:'min-width:44px',onclick:()=>{s.d=!s.d;if(s.d&&w.sets.every(x=>x.d))w.done=true;save();if(s.d)startRest();render()}},'✓'))));
 c.append(el('button',{class:'btn sm',style:'margin-top:8px',onclick:()=>{const l=w.sets[w.sets.length-1]||{r:10,k:0};w.sets.push({r:l.r,k:l.k});save();render()}},'+ Serie'),w.sets.length>1?el('button',{class:'btn sm',style:'margin:8px 0 0 6px',onclick:()=>{w.sets.pop();save();render()}},'− Serie'):null,el('span',{class:'tag',style:'margin-left:10px'},'≈ '+kcal(w)+' kcal'));
 app.append(c)});
-if(d)app.append(twoTap('end','Termina e salva allenamento',()=>{S.hist.unshift({id:uid(),date:new Date().toISOString(),items:S.work.filter(x=>x.done).map(x=>({name:x.name,part:x.part,sets:x.sets})),kcal:S.work.filter(x=>x.done).reduce((a,x)=>a+kcal(x),0),scheda:S.workR||''});S.work=[];S.workR='';save();tab='hist';render()},'ok big'))}
+if(d)app.append(twoTap('end','Termina e salva allenamento',()=>{S.hist.unshift({id:uid(),date:new Date().toISOString(),items:S.work.filter(x=>x.done).map(x=>({name:x.name,part:x.part,sets:x.sets})),kcal:S.work.filter(x=>x.done).reduce((a,x)=>a+kcal(x),0),scheda:S.workR||'',fase:S.workPh||''});S.work=[];S.workR='';S.workPh='';save();tab='hist';render()},'ok big'))}
 function vHist(app){
 if(!S.hist.length){app.append(el('div',{class:'empty'},'Gli allenamenti terminati compariranno qui.'));return}
 S.hist.forEach(h=>{const c=el('div',{class:'card'});
-c.append(el('div',{class:'row'},el('b',{class:'sp'},new Date(h.date).toLocaleDateString('it-IT',{weekday:'long',day:'numeric',month:'long'}),h.scheda?el('div',{class:'tag',style:'font-weight:400'},'📋 '+h.scheda):null),h.kcal?el('span',{class:'tag'},'🔥 ≈ '+h.kcal+' kcal'):null,twoTap('del'+h.id,'Elimina',()=>{S.hist=S.hist.filter(x=>x!==h);save();render()})));
+c.append(el('div',{class:'row'},el('b',{class:'sp'},new Date(h.date).toLocaleDateString('it-IT',{weekday:'long',day:'numeric',month:'long'}),h.scheda?el('div',{class:'tag',style:'font-weight:400'},'📋 '+h.scheda+(h.fase&&PH[h.fase]?' · '+PH[h.fase].e+' '+PH[h.fase].n:'')):null),h.kcal?el('span',{class:'tag'},'🔥 ≈ '+h.kcal+' kcal'):null,twoTap('del'+h.id,'Elimina',()=>{S.hist=S.hist.filter(x=>x!==h);save();render()})));
 h.items.forEach(i=>c.append(el('div',{style:'margin-top:8px'},el('div',null,ic(i.part)+i.name),el('div',{class:'tag'},i.sets.map(s=>s.r+'×'+s.k+' kg'+rirT(s.rir)).join(' · ')))));
 app.append(c)})}
 const rb=document.getElementById('rest'),rl=el('b'),rp=el('button',{class:'btn sm',onclick:()=>{tEnd+=15000;tick()}},'+15s'),rs=el('button',{class:'btn sm',onclick:()=>stopRest()},'Stop');
